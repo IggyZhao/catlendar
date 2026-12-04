@@ -204,11 +204,16 @@ def scan_files(limit=400):
     if since == 0:
         since = now - 6 * 3600
 
-    rows = []
+    rows, complete = [], True
     for root in watch_folders():
         if not os.path.isdir(root):
             continue
-        for path in _changed_since(root, since):
+        try:
+            changed = list(_changed_since(root, since))
+        except TimeoutError:
+            complete = False          # look at this window again next time
+            continue
+        for path in changed:
             base = os.path.basename(path)
             if base in SKIP_NAMES or base.startswith("~$") or base.startswith("."):
                 continue
@@ -221,7 +226,8 @@ def scan_files(limit=400):
             project = config.classify_path(path) or config.classify(None, base)[0]
             rows.append({"ts": mtime, "end_ts": None, "kind": "file", "project": project,
                          "detail": base[:MAX_PROMPT], "path": path})
-    db.set_meta("files_cursor", now)
+    if complete:
+        db.set_meta("files_cursor", now)
     rows.sort(key=lambda r: r["ts"])
     return db.insert_signals(rows[-limit:])
 
@@ -245,12 +251,21 @@ def _changed_since_find(root, since):
         pass
     os.utime(stamp, (since, since))
     try:
+        # -H follows the folder itself when it is a link (cloud folders often
+        # are); -prune skips hidden folders, packages and Library instead of
+        # walking them and throwing the results away; nice keeps a big
+        # Dropbox from slowing the Mac down.
         res = subprocess.run(
-            ["find", root, "-type", "f", "-newer", stamp, "-not", "-path", "*/.*",
-             "-not", "-path", "*/node_modules/*", "-not", "-path", "*/.venv/*"],
+            ["nice", "-n", "10", "find", "-H", root,
+             "(", "-name", ".*", "-o", "-name", "node_modules", "-o", "-name", ".venv",
+             "-o", "-name", "__pycache__", "-o", "-name", "Library", ")", "-prune",
+             "-o", "-type", "f", "-newer", stamp, "-print"],
             capture_output=True, text=True, timeout=180)
-    except (subprocess.TimeoutExpired, FileNotFoundError):
-        log.warning("file scan timed out or find is missing under %s", root)
+    except subprocess.TimeoutExpired:
+        log.warning("file scan timed out under %s; will retry", root)
+        raise TimeoutError(root)
+    except FileNotFoundError:
+        log.warning("find is missing")
         return
     if res.returncode not in (0, 1):
         log.warning("file scan failed under %s: %s", root, res.stderr.strip()[:160])
@@ -302,16 +317,16 @@ class SignalScanner(threading.Thread):
 
     def __init__(self, interval=180, files_interval=900):
         super().__init__(name="catlendar-signals")
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self.interval = interval
         self.files_interval = files_interval
         self._last_files = 0.0
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 added = scan_claude()
                 if added:
@@ -328,4 +343,4 @@ class SignalScanner(threading.Thread):
                 except Exception:
                     log.exception("dropbox scan failed")
 
-            self._stop.wait(self.interval)
+            self._halt.wait(self.interval)

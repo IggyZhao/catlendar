@@ -1,4 +1,5 @@
 """Loads projects.yaml and turns (app, title) into (project, activity)."""
+import logging
 import os
 import re
 import shutil
@@ -26,7 +27,7 @@ DEFAULTS = {
     "cat_layer": "desktop",     # desktop: windows cover it. floating: always on top
     "raise_for_meeting_alert": True,   # lift it above windows for the 5 minute warning
     "count_meetings_as_work": True,
-    "project_time": "present",    # present: wall time on a project, parts overlap
+    "project_time": "share",      # present: wall time on a project, parts overlap
                                   # share:   shared slots divided, parts sum to the clock
     "meeting_min_attendees": 2,   # fewer than this is a block you made, not a meeting
     "blocks_that_count": [],      # solo events that are still time away from the desk
@@ -50,9 +51,21 @@ def load(force=False):
             mtime = 0.0
         if not force and _cache["cfg"] is not None and mtime <= _cache["mtime"]:
             return _cache["cfg"]
-        with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
-            raw = yaml.safe_load(fh) or {}
-        cfg = _compile(raw)
+        try:
+            with open(CONFIG_PATH, "r", encoding="utf-8") as fh:
+                raw = yaml.safe_load(fh) or {}
+            if not isinstance(raw, dict):
+                raise ValueError("projects.yaml is not a mapping")
+            cfg = _compile(raw)
+        except Exception:
+            # A typo while editing must not stop tracking. Keep the last rules
+            # that worked (or the defaults) until the file parses again.
+            logging.getLogger("catlendar").exception(
+                "projects.yaml could not be read; keeping the previous rules")
+            _cache["mtime"] = mtime
+            if _cache["cfg"] is None:
+                _cache["cfg"] = _compile({})
+            return _cache["cfg"]
         _cache["mtime"] = mtime
         _cache["cfg"] = cfg
         return cfg
@@ -139,10 +152,17 @@ def set_setting(name, value):
         text = pattern.sub(line, text, count=1)
     else:
         text = text.replace("settings:", "settings:\n" + line, 1)
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write(text)
+    write_atomic(path, text)
     load(force=True)
     return value
+
+
+def write_atomic(path, text):
+    """Readers poll this file every few seconds: never let them see half of it."""
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
 
 
 def redact_title(app, title):

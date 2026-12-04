@@ -19,6 +19,8 @@ MAX_ITEMS = 2000
 
 
 def _clean(item):
+    if not isinstance(item, dict):          # a hand edited line that is not a mapping
+        return None
     text = str((item or {}).get("text") or "").strip()
     if not text:
         return None

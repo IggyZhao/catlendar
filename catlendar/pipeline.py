@@ -10,7 +10,7 @@ import yaml
 from .paths import DATA_DIR, ROOT_DIR
 
 PIPELINE_PATH = os.path.join(DATA_DIR, "pipeline.yaml")
-DEFAULT_PATH = os.path.join(ROOT_DIR, "pipeline.yaml")
+DEFAULT_PATH = os.path.join(ROOT_DIR, "examples", "pipeline.yaml")
 _lock = threading.Lock()
 
 # A researcher's vocabulary, not a to-do list's.

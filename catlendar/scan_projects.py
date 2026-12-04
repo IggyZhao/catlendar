@@ -4,8 +4,10 @@ match the way you already file your work instead of a guess.
 Point `project_roots` in projects.yaml at the folders that hold one folder per
 project, give each a kind, and re-run. Keywords you add by hand are kept.
 """
+import json
 import os
 import re
+import shutil
 import sys
 
 import yaml
@@ -86,11 +88,16 @@ def render(projects):
     for kind in sorted(by_kind):
         lines.append("\n  # ---- {} ----".format(kind))
         for p in by_kind[kind]:
-            lines.append("  - key: {}".format(p["key"]))
-            lines.append('    label: "{}"'.format(str(p["label"]).replace('"', "'")))
-            lines.append("    kind: {}".format(p["kind"]))
-            lines.append("    paths: [{}]".format(", ".join('"{}"'.format(x) for x in p["paths"])))
-            lines.append("    keywords: [{}]".format(", ".join('"{}"'.format(k) for k in p["keywords"])))
+            # JSON strings are valid YAML, so a folder called He said "hi" or
+            # one with a backslash cannot break the file
+            q = lambda v: json.dumps(str(v), ensure_ascii=False)
+            lines.append("  - key: {}".format(q(p["key"])))
+            lines.append("    label: {}".format(q(p.get("label") or p["key"])))
+            lines.append("    kind: {}".format(q(p["kind"])))
+            lines.append("    paths: [{}]".format(", ".join(q(x) for x in p.get("paths") or [])))
+            lines.append("    keywords: [{}]".format(", ".join(q(k) for k in p.get("keywords") or [])))
+            if p.get("exclude"):
+                lines.append("    exclude: [{}]".format(", ".join(q(k) for k in p["exclude"])))
     return "\n".join(lines)
 
 
@@ -109,17 +116,23 @@ def run(target=None):
             p["keywords"] = sorted(set(p["keywords"]) | set(prev.get("keywords") or []))
             p["paths"] = sorted(set(p["paths"]) | set(prev.get("paths") or []))
     known = {p["key"] for p in projects}
+    for p in projects:
+        prev = manual.get(p["key"])
+        if prev and prev.get("exclude"):
+            p["exclude"] = prev["exclude"]
     for key, prev in manual.items():
-        # hand written projects survive, as long as they are in the current
-        # format. An entry with no kind is from an older file and is dropped.
-        if key not in known and prev.get("keywords") and prev.get("kind"):
+        # every hand written project survives, whatever it is missing
+        if key and key not in known and (prev.get("keywords") or prev.get("paths")):
             prev.setdefault("paths", [])
+            prev.setdefault("keywords", [])
+            prev.setdefault("kind", "research")
             projects.append(prev)
 
     head = text.split("projects:")[0].rstrip()
     body = "projects:" + render(projects) + "\n"
-    with open(target, "w", encoding="utf-8") as fh:
-        fh.write(head + "\n\n" + body)
+    if os.path.exists(target):
+        shutil.copyfile(target, target + ".bak")
+    config.write_atomic(target, head + "\n\n" + body)
     return len(projects), target
 
 

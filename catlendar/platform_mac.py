@@ -45,7 +45,7 @@ class MacPlatform(Platform):
             app_el = AS.AXUIElementCreateApplication(pid)
             AS.AXUIElementSetMessagingTimeout(app_el, 0.6)
             win = self._value(app_el, AS.kAXFocusedWindowAttribute) \
-                or self._value(app_el, AS.kAXMainWindow)
+                or self._value(app_el, AS.kAXMainWindowAttribute)
             if win is None:
                 windows = self._value(app_el, AS.kAXWindowsAttribute)
                 win = windows[0] if windows and len(windows) else None

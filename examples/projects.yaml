@@ -19,7 +19,7 @@ settings:
   #             the clock. This answers "how long was I on this".
   #   share   - a shared slot is divided between them, so the parts add up to
   #             the clock exactly and no minute is counted twice.
-  project_time: present
+  project_time: share
   count_meetings_as_work: true    # a real meeting counts even with no input
   # An event with nobody else in it is a block you put in your own calendar, not
   # a meeting. It can say which project a slot belongs to, but it cannot claim

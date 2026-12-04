@@ -94,6 +94,19 @@ def _uid(title, start_ts, end_ts):
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 
+def _cancelled_or_declined(ev):
+    """A cancelled meeting, or one you said no to, is not time you spent."""
+    if int(ev.status()) == 3:                       # EKEventStatusCanceled
+        return True
+    for person in ev.attendees() or []:
+        try:
+            if person.isCurrentUser() and int(person.participantStatus()) == 3:
+                return True                          # EKParticipantStatusDeclined
+        except Exception:
+            continue
+    return False
+
+
 def _fetch_eventkit(start_ts, end_ts):
     store = _event_store()
     start = NSDate.dateWithTimeIntervalSince1970_(start_ts)
@@ -105,6 +118,8 @@ def _fetch_eventkit(start_ts, end_ts):
             title = ev.title() or "(no title)"
             cal_name = str(ev.calendar().title()) if ev.calendar() else None
             if _excluded(cal_name):
+                continue
+            if _cancelled_or_declined(ev):
                 continue
             attendees = ev.attendees() or []
             organizer = ev.organizer().name() if ev.organizer() else None
@@ -225,6 +240,13 @@ def sync(days_back=45, days_forward=21):
             db.set_meta("logged_calendars", "1")
         except Exception:
             log.exception("could not list calendars")
+    if source.startswith("eventkit"):
+        # A moved meeting gets a new uid and a cancelled one disappears from
+        # the calendar: drop what the calendar no longer has, but only from two
+        # days ago onwards, so a calendar that is briefly offline cannot erase
+        # older history.
+        db.prune_events("eventkit", now - 2 * 86400, now + days_forward * 86400,
+                        {r["uid"] for r in rows if r["source"] == "eventkit"})
     if rows:
         db.upsert_events(rows)
         db.set_meta("last_calendar_sync", now)
@@ -238,15 +260,19 @@ class CalendarSync(threading.Thread):
 
     def __init__(self):
         super().__init__(name="catlendar-calendar")
-        self._stop = threading.Event()
+        self._halt = threading.Event()
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def run(self):
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             try:
                 sync()
             except Exception:
                 log.exception("calendar sync failed")
-            self._stop.wait(max(60, config.setting("calendar_sync_minutes") * 60))
+            try:
+                minutes = float(config.setting("calendar_sync_minutes"))
+            except Exception:
+                minutes = 10
+            self._halt.wait(max(60, minutes * 60))

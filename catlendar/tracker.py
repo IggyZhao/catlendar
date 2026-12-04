@@ -53,13 +53,13 @@ class Tracker(threading.Thread):
 
     def __init__(self, on_sample=None):
         super().__init__(name="catlendar-tracker")
-        self._stop = threading.Event()
+        self._halt = threading.Event()
         self.on_sample = on_sample
         self.last = {}
         self.paused_until = None   # optional callable returning an epoch time
 
     def stop(self):
-        self._stop.set()
+        self._halt.set()
 
     def active_event(self, now):
         """The calendar event covering `now`, if any."""
@@ -111,11 +111,14 @@ class Tracker(threading.Thread):
 
     def run(self):
         log.info("tracker started (accessibility=%s)", accessibility_trusted())
-        while not self._stop.is_set():
+        while not self._halt.is_set():
             started = time.time()
             try:
                 self.sample(started)
             except Exception:
                 log.exception("sample failed")
-            interval = int(config.setting("sample_interval_seconds"))
-            self._stop.wait(max(1.0, interval - (time.time() - started)))
+            try:
+                interval = int(config.setting("sample_interval_seconds"))
+            except Exception:
+                interval = 10
+            self._halt.wait(max(1.0, interval - (time.time() - started)))

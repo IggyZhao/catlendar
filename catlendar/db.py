@@ -120,6 +120,17 @@ def upsert_events(rows):
             )
 
 
+def prune_events(source, lo, hi, keep_uids):
+    """Delete events of one source starting in [lo, hi) that are not in keep_uids."""
+    with cursor() as conn:
+        stale = [r["uid"] for r in conn.execute(
+            "SELECT uid FROM events WHERE source=? AND start_ts>=? AND start_ts<?",
+            (source, int(lo), int(hi)))]
+        gone = [u for u in stale if u not in keep_uids]
+        conn.executemany("DELETE FROM events WHERE uid=?", [(u,) for u in gone])
+    return len(gone)
+
+
 def insert_signals(rows):
     """Ignores anything already recorded, so scans can overlap safely."""
     if not rows:
@@ -241,7 +252,10 @@ def compact_samples(before_ts, slot=SLOT):
             "       project, activity, state, COUNT(*) AS n "
             "FROM samples WHERE ts < ? "
             "GROUP BY ts / ?, app, bundle_id, title, project, activity, state",
-            (before, int(slot)),
+            # Five minute buckets, not ten: a local ten minute slot starts at
+            # :15 or :45 past a UTC slot in zones such as Nepal or India, and a
+            # ten minute bucket would merge two of them into one.
+            (before, 300),
         ).fetchall()
         if not rows:
             return 0, 0

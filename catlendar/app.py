@@ -248,6 +248,11 @@ class CatlendarDelegate(NSObject):
         return report.fmt_hm(status["today_seconds"]), _clip(project, 24)
 
     def tick_(self, timer):
+        if os.environ.get("CATLENDAR_BUNDLED") and os.getppid() == 1:
+            # the launcher was force quit: do not live on as a stray process
+            log.info("launcher is gone, quitting")
+            NSApplication.sharedApplication().terminate_(None)
+            return
         try:
             status = report.current_status()
         except Exception:
@@ -440,7 +445,9 @@ class CatlendarDelegate(NSObject):
             log.info("chat action %s: %s %s", proposal.get("action"), ok, detail)
             if ok and self.pet is not None and proposal.get("action") == "add_good_news":
                 self.pet.move("celebrate")
-            if ok and proposal.get("action") == "add_time":
+            if ok:
+                # the page still holds the old lists; reload it so the next
+                # edit there does not save over what Ask just added
                 self.refresh_after_edit("chat action")
         elif action == "saveGoodNews":
             before = len(goodnews.load())
@@ -661,8 +668,28 @@ def _clock(ts):
     return "{}:{:02d}{}".format(hour, t.tm_min, "am" if t.tm_hour < 12 else "pm")
 
 
+_instance_lock = None
+
+
+def _only_copy():
+    """Login item, Finder and the installer can all start the app; macOS does
+    not see the launcher as an app, so it would happily run two cats and two
+    trackers. A lock in the data folder lets only the first one through."""
+    global _instance_lock
+    import fcntl
+    _instance_lock = open(os.path.join(DATA_DIR, "app.lock"), "w")
+    try:
+        fcntl.flock(_instance_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
 def main():
     setup_logging()
+    if not _only_copy():
+        log.info("Catlendar is already running; this copy exits")
+        return
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     delegate = CatlendarDelegate.alloc().init()

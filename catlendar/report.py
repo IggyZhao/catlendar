@@ -151,7 +151,7 @@ def summarize(start_ts, end_ts, scope="day"):
 
     # Nothing in the future counts as time already spent. A meeting on Thursday
     # is on the calendar, not on the clock.
-    horizon = min(end_ts, int(dt.datetime.now().timestamp()) + SLOT)
+    horizon = min(end_ts, int(dt.datetime.now().timestamp()))
 
     slot_projects = defaultdict(set)      # slot -> {project key}
     slot_acts = defaultdict(set)          # slot -> {activity key}
@@ -168,8 +168,13 @@ def summarize(start_ts, end_ts, scope="day"):
         starts at 10:30, or every span ending on a ten minute boundary counts
         ten minutes too long.
         """
-        a = max(int(a), start_ts)
-        b = min(int(b), horizon)
+        a0, b0 = int(a), int(b)
+        # Wholly outside the range: a late night Claude span fetched for
+        # context must not turn into the first slot of the next day.
+        if a0 >= horizon or b0 < start_ts or (b0 == start_ts and a0 < b0):
+            return range(0)
+        a = max(a0, start_ts)
+        b = min(b0, horizon)
         if b <= a:                  # an instant, like a saved file: the slot
             b = a + 1               # it landed in
         b = min(b - 1, horizon - 1)

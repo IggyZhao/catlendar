@@ -83,10 +83,21 @@ def _earliest_day():
     return report.logical_date(min(stamps)).isoformat()
 
 
+def _script_safe(data):
+    """JSON goes inside a <script> element, where a window title such as
+    "How to end a </script> tag" would close the element early: the dashboard
+    goes blank and the rest of the title runs as code. These characters can
+    only occur inside JSON strings, so escaping them keeps the value intact."""
+    return (data.replace("&", "\\u0026").replace("<", "\\u003c")
+                .replace(">", "\\u003e").replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029"))
+
+
 def render(path=OUTPUT, today=None, scope="day"):
     with open(TEMPLATE, "r", encoding="utf-8") as fh:
         html = fh.read()
-    data = json.dumps(build_payload(today, scope), ensure_ascii=False, separators=(",", ":"))
+    data = _script_safe(json.dumps(build_payload(today, scope), ensure_ascii=False,
+                                   separators=(",", ":")))
     html = html.replace("/*__DATA__*/{}", data, 1)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     tmp = path + ".tmp"

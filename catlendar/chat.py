@@ -156,8 +156,15 @@ def _call_cli(prompt):
         raise RuntimeError("the claude command line tool is not installed")
     # without this the tool waits three seconds for stdin that never comes, and
     # its warning about that lands in stderr and reads like the error
-    res = subprocess.run([binary, "-p", prompt], capture_output=True, text=True,
-                         timeout=TIMEOUT, stdin=subprocess.DEVNULL)
+    # The prompt carries meeting titles and other text written by other people,
+    # so the model gets no tools and no MCP servers: it can only answer. The
+    # session is not saved, so it never shows up as Claude work on the
+    # dashboard. The prompt goes on stdin because --tools takes a list.
+    import tempfile
+    res = subprocess.run([binary, "-p", "--tools", "", "--strict-mcp-config",
+                          "--no-session-persistence"],
+                         input=prompt, capture_output=True, text=True,
+                         timeout=TIMEOUT, cwd=tempfile.gettempdir())
     if res.returncode != 0:
         lines = [l for l in (res.stderr or res.stdout).strip().splitlines()
                  if l.strip() and not l.lower().startswith("warning:")]
